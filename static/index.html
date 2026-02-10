@@ -1,0 +1,242 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Incident Compression Engine</title>
+    <style>
+        * { box-sizing: border-box; margin: 0; padding: 0; }
+        body { font-family: system-ui, -apple-system, sans-serif; background: #1a1a2e; color: #eee; padding: 20px; }
+        .container { max-width: 1200px; margin: 0 auto; }
+        h1 { color: #00d4ff; margin-bottom: 20px; }
+        h2 { color: #00d4ff; margin: 20px 0 10px; font-size: 1.2rem; }
+        .status { padding: 10px; background: #16213e; border-radius: 8px; margin-bottom: 20px; display: flex; gap: 20px; align-items: center; }
+        .status-item { display: flex; gap: 8px; align-items: center; }
+        .status-dot { width: 10px; height: 10px; border-radius: 50%; }
+        .status-dot.green { background: #00ff88; }
+        .status-dot.yellow { background: #ffcc00; }
+        .status-dot.red { background: #ff4444; }
+        button { background: #00d4ff; color: #1a1a2e; border: none; padding: 12px 24px; border-radius: 8px; cursor: pointer; font-weight: bold; font-size: 1rem; }
+        button:hover { background: #00b8e6; }
+        button:disabled { background: #555; cursor: not-allowed; }
+        .tickets-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(350px, 1fr)); gap: 15px; margin-top: 15px; }
+        .ticket { background: #16213e; padding: 15px; border-radius: 8px; border-left: 4px solid #00d4ff; }
+        .ticket.critical { border-left-color: #ff4444; }
+        .ticket.high { border-left-color: #ff8800; }
+        .ticket.medium { border-left-color: #ffcc00; }
+        .ticket.low { border-left-color: #00ff88; }
+        .ticket-title { font-weight: bold; margin-bottom: 8px; }
+        .ticket-meta { font-size: 0.85rem; color: #888; margin-top: 8px; }
+        .ticket-desc { font-size: 0.9rem; color: #ccc; }
+        .severity { display: inline-block; padding: 2px 8px; border-radius: 4px; font-size: 0.75rem; text-transform: uppercase; }
+        .severity.critical { background: #ff444433; color: #ff4444; }
+        .severity.high { background: #ff880033; color: #ff8800; }
+        .severity.medium { background: #ffcc0033; color: #ffcc00; }
+        .severity.low { background: #00ff8833; color: #00ff88; }
+        .cluster { background: #16213e; padding: 20px; border-radius: 8px; margin-bottom: 20px; }
+        .cluster-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 15px; }
+        .cluster-category { font-size: 1.1rem; font-weight: bold; text-transform: capitalize; }
+        .confidence { padding: 4px 12px; border-radius: 20px; font-size: 0.85rem; }
+        .confidence.high { background: #00ff8833; color: #00ff88; }
+        .confidence.medium { background: #ffcc0033; color: #ffcc00; }
+        .confidence.low { background: #ff444433; color: #ff4444; }
+        .analysis { background: #0f0f23; padding: 15px; border-radius: 8px; margin-top: 10px; }
+        .analysis h3 { font-size: 0.9rem; color: #00d4ff; margin-bottom: 8px; }
+        .analysis p { font-size: 0.9rem; line-height: 1.5; white-space: pre-wrap; }
+        .sample-tickets { margin-top: 15px; }
+        .sample-ticket { background: #0f0f23; padding: 10px; border-radius: 4px; margin-top: 8px; font-size: 0.85rem; }
+        .tabs { display: flex; gap: 10px; margin-bottom: 20px; }
+        .tab { padding: 10px 20px; background: #16213e; border: none; color: #888; cursor: pointer; border-radius: 8px 8px 0 0; }
+        .tab.active { background: #00d4ff; color: #1a1a2e; }
+        .loading { text-align: center; padding: 40px; color: #888; }
+        .spinner { display: inline-block; width: 30px; height: 30px; border: 3px solid #333; border-top-color: #00d4ff; border-radius: 50%; animation: spin 1s linear infinite; margin-bottom: 10px; }
+        @keyframes spin { to { transform: rotate(360deg); } }
+        .hidden { display: none; }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>🔧 Incident Compression Engine</h1>
+        
+        <div class="status" id="status">
+            <div class="status-item">
+                <span class="status-dot" id="healthDot"></span>
+                <span id="healthText">Loading...</span>
+            </div>
+            <div class="status-item">
+                <span class="status-dot" id="geminiDot"></span>
+                <span id="geminiText">Gemini: Checking...</span>
+            </div>
+            <div class="status-item">
+                <span>Tickets: <strong id="ticketCount">0</strong></span>
+            </div>
+            <div class="status-item">
+                <span>Clusters: <strong id="clusterCount">0</strong></span>
+            </div>
+        </div>
+
+        <div style="margin-bottom: 20px;">
+            <button id="analyzeBtn" onclick="runAnalysis()">🚀 Run Analysis</button>
+        </div>
+
+        <div class="tabs">
+            <button class="tab active" onclick="showTab('tickets')">Tickets</button>
+            <button class="tab" onclick="showTab('clusters')">Clusters</button>
+        </div>
+
+        <div id="ticketsSection">
+            <div class="tickets-grid" id="ticketsList"></div>
+        </div>
+
+        <div id="clustersSection" class="hidden">
+            <div id="clustersList"></div>
+        </div>
+    </div>
+
+    <script>
+        let currentTab = 'tickets';
+
+        async function loadStatus() {
+            try {
+                const res = await fetch('/api/status');
+                const data = await res.json();
+                
+                document.getElementById('healthDot').className = 'status-dot green';
+                document.getElementById('healthText').textContent = 'System Healthy';
+                
+                document.getElementById('geminiDot').className = data.gemini_configured ? 'status-dot green' : 'status-dot yellow';
+                document.getElementById('geminiText').textContent = data.gemini_configured ? 'Gemini: Active' : 'Gemini: Not configured';
+                
+                document.getElementById('ticketCount').textContent = data.ticket_count;
+                document.getElementById('clusterCount').textContent = data.cluster_count;
+            } catch (e) {
+                document.getElementById('healthDot').className = 'status-dot red';
+                document.getElementById('healthText').textContent = 'System Error';
+            }
+        }
+
+        async function loadTickets() {
+            const container = document.getElementById('ticketsList');
+            container.innerHTML = '<div class="loading"><div class="spinner"></div><div>Loading tickets...</div></div>';
+            
+            try {
+                const res = await fetch('/api/tickets?limit=50');
+                const data = await res.json();
+                
+                container.innerHTML = data.tickets.map(t => `
+                    <div class="ticket ${t.severity}">
+                        <div class="ticket-title">${escapeHtml(t.title)}</div>
+                        <div class="ticket-desc">${escapeHtml(t.description.substring(0, 150))}...</div>
+                        <div class="ticket-meta">
+                            <span class="severity ${t.severity}">${t.severity}</span>
+                            • ${t.system_name} • ${t.category.replace(/_/g, ' ')}
+                        </div>
+                    </div>
+                `).join('');
+            } catch (e) {
+                container.innerHTML = '<div class="loading">Failed to load tickets</div>';
+            }
+        }
+
+        async function loadClusters() {
+            const container = document.getElementById('clustersList');
+            container.innerHTML = '<div class="loading"><div class="spinner"></div><div>Loading clusters...</div></div>';
+            
+            try {
+                const res = await fetch('/api/clusters');
+                const data = await res.json();
+                
+                if (data.clusters.length === 0) {
+                    container.innerHTML = '<div class="loading">No clusters yet. Click "Run Analysis" to create clusters.</div>';
+                    return;
+                }
+                
+                container.innerHTML = data.clusters.map(c => `
+                    <div class="cluster">
+                        <div class="cluster-header">
+                            <span class="cluster-category">${c.category.replace(/_/g, ' ')}</span>
+                            <span>
+                                <span class="confidence ${getConfidenceClass(c.confidence)}">${(c.confidence * 100).toFixed(0)}% confidence</span>
+                                <span style="margin-left: 10px; color: #888;">${c.ticket_count} tickets</span>
+                            </span>
+                        </div>
+                        <div class="analysis">
+                            <h3>🔍 Root Cause</h3>
+                            <p>${escapeHtml(c.root_cause)}</p>
+                        </div>
+                        <div class="analysis">
+                            <h3>🛠️ Suggested Resolution</h3>
+                            <p>${escapeHtml(c.resolution)}</p>
+                        </div>
+                        <div class="sample-tickets">
+                            <h3 style="color: #888; font-size: 0.85rem; margin-bottom: 8px;">Sample Tickets:</h3>
+                            ${c.tickets.map(t => `
+                                <div class="sample-ticket">
+                                    <span class="severity ${t.severity}">${t.severity}</span>
+                                    ${escapeHtml(t.title)}
+                                </div>
+                            `).join('')}
+                        </div>
+                    </div>
+                `).join('');
+            } catch (e) {
+                container.innerHTML = '<div class="loading">Failed to load clusters</div>';
+            }
+        }
+
+        async function runAnalysis() {
+            const btn = document.getElementById('analyzeBtn');
+            btn.disabled = true;
+            btn.textContent = '⏳ Analyzing...';
+            
+            try {
+                const res = await fetch('/api/cluster', { method: 'POST' });
+                const data = await res.json();
+                
+                await loadStatus();
+                await loadClusters();
+                showTab('clusters');
+                
+                btn.textContent = '✓ Analysis Complete';
+                setTimeout(() => {
+                    btn.textContent = '🚀 Run Analysis';
+                    btn.disabled = false;
+                }, 2000);
+            } catch (e) {
+                btn.textContent = '❌ Error';
+                setTimeout(() => {
+                    btn.textContent = '🚀 Run Analysis';
+                    btn.disabled = false;
+                }, 2000);
+            }
+        }
+
+        function showTab(tab) {
+            currentTab = tab;
+            document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
+            document.querySelector(`.tab:nth-child(${tab === 'tickets' ? 1 : 2})`).classList.add('active');
+            
+            document.getElementById('ticketsSection').classList.toggle('hidden', tab !== 'tickets');
+            document.getElementById('clustersSection').classList.toggle('hidden', tab !== 'clusters');
+            
+            if (tab === 'clusters') loadClusters();
+        }
+
+        function getConfidenceClass(c) {
+            if (c >= 0.7) return 'high';
+            if (c >= 0.4) return 'medium';
+            return 'low';
+        }
+
+        function escapeHtml(text) {
+            const div = document.createElement('div');
+            div.textContent = text;
+            return div.innerHTML;
+        }
+
+        // Initial load
+        loadStatus();
+        loadTickets();
+    </script>
+</body>
+</html>
